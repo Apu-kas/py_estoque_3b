@@ -161,5 +161,57 @@ def estoque():
     movimentacoes = query_db( 'SELECT m.*, u.nome as usuario_nome, p.nome as produto_nome FROM movimentacao_estoque AS m JOIN usuarios AS u ON m.usuario_id = u.id JOIN produtos AS p ON m.produto_id = p.id ORDER BY m.data_movimentacao DESC')
     return render_template('estoque.html', movimentacoes=movimentacoes, usuario=session.get('usuario_nome'))
 
+@app.route('/produtos')
+@login_required
+def listar_produtos():
+    produtos = query_db('SELECT * FROM produtos ORDER BY quantidade - quantidade_minima')
+    return render_template('produtos.html', produtos=produtos, usuario=session.get('usuario_nome'))
+
+@app.route('/tela_editar_produto/<int:id_produto>')
+@login_required
+def tela_editar_produto(id_produto):
+    produto = query_db('SELECT * FROM produtos WHERE id = %s', (id_produto,), one=True)
+    if not produto:
+        flash('Produto não encontrado', 'error')
+        return redirect(url_for('listar_produtos'))
+    return render_template('editar_produto.html', produto=produto, usuario=session.get('usuario_nome'))
+
+@app.route('/editar_produto', methods=['POST'])
+@login_required
+def editar_produto():
+    try:
+        id_produto = request.form['id_produto']
+        nome = request.form['nome']
+        descricao = request.form['descricao']
+        quantidade = int(request.form['quantidade'])
+        preco = float(request.form['preco'])
+        quantidade_minima = int(request.form['quantidade_minima'])
+        produto_atual = query_db('SELECT * FROM produtos WHERE id = %s', (id_produto,), one=True)
+        
+        if not produto_atual:
+            flash('Produto não encontrado', 'error')
+            return redirect(url_for('listar_produtos'))
+        
+        diferenca_quantidade = quantidade - produto_atual['quantidade']
+        execute_db('''
+            UPDATE produtos 
+            SET nome = %s, descricao = %s, quantidade = %s, preco = %s, quantidade_minima = %s 
+            WHERE id = %s
+        ''', (nome, descricao, quantidade, preco, quantidade_minima, id_produto))
+        
+        if diferenca_quantidade != 0:
+            tipo_movimentacao = 'entrada' if diferenca_quantidade > 0 else 'saida'
+            execute_db('''
+                INSERT INTO movimentacao_estoque (produto_id, tipo_movimentacao, quantidade, usuario_id) 
+                VALUES (%s, %s, %s, %s)
+            ''', (id_produto, tipo_movimentacao, abs(diferenca_quantidade), session['usuario_id']))
+        
+        flash('Produto atualizado com sucesso!', 'success')
+        return redirect(url_for('listar_produtos'))
+        
+    except Exception as e:
+        flash(f'Erro ao atualizar produto: {str(e)}', 'error')
+        return redirect(url_for('listar_produtos'))
+
 if __name__ == '__main__':
     app.run(debug=True)
